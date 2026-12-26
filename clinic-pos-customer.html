@@ -501,7 +501,23 @@ const SALES_KEY='clinicSalesLog',GS_KEY='gsUrl',STAFF_KEY='clinicStaff',PRODUCTS
 const DEFAULT_PRODUCTS=[];
 
 // 買6送1預設值（當無促銷活動時的 fallback）
-const BUNDLE={protein:{unit:90,bundle:540},mct:{unit:100,bundle:600}};
+function twTodayStr(){ const tw=new Date(Date.now()+8*3600*1000); return tw.getUTCFullYear()+'-'+String(tw.getUTCMonth()+1).padStart(2,'0')+'-'+String(tw.getUTCDate()).padStart(2,'0'); }
+// 2027-01-01 起新定價（僅作為 Sheet 沒有資料時的備援顯示，實際價格以 Sheet 為準）
+const BUNDLE=(twTodayStr()>='2027-01-01')
+  ?{protein:{unit:100,bundle:600},mct:{unit:100,bundle:650}}
+  :{protein:{unit:90,bundle:540},mct:{unit:100,bundle:600}};
+// 跨日自動重新載入（閒置時），確保隔天一定抓到 Sheet 最新價格
+const _pageLoadDay=twTodayStr();
+setInterval(function(){
+  try{
+    if(twTodayStr()===_pageLoadDay) return;
+    if(!navigator.onLine) return;
+    const hasCart=Object.keys(cart||{}).some(function(k){return Number(cart[k])>0;});
+    const nameEl=document.getElementById('customerName');
+    if(hasCart||(nameEl&&nameEl.value.trim())) return;
+    location.reload();
+  }catch(e){}
+},60000);
 const CAT_EMOJI={'蛋白代餐':'🥛','Q飽纖燃飲':'💧','看診套組':'🎁','盒裝膠囊':'💊','其他營養':'🌿'};
 
 const REMARK_KEY='clinicRemarks';
@@ -587,7 +603,7 @@ const DEFAULT_CLINICS=['鶯歌院區','三樹院區','樹林院區','桃園院�
 function getClinics(){try{const s=localStorage.getItem(CLINIC_KEY);return s?JSON.parse(s):DEFAULT_CLINICS;}catch(e){return DEFAULT_CLINICS;}}
 function getPromos(){
   try{
-    const today=new Date().toISOString().split('T')[0];
+    const today=twTodayStr();
     const s=localStorage.getItem(PROMO_KEY);
     const all=s?JSON.parse(s):[];
     return all.filter(p=>{
@@ -854,7 +870,17 @@ function buildProductUI(){
       const buyNPromo=promos.find(pm=>pm.type==='buyNgetN'&&items.some(p=>promoMatchesProduct(pm,p))&&pm.buyQty>0);
       let bannerTxt;
       if(buyNPromo) bannerTxt=`🏷️ <strong>買${buyNPromo.buyQty}送${buyNPromo.freeQty}特惠</strong>`;
-      else { const cfg=BUNDLE[grp]; bannerTxt=`🏷️ <strong>買6送1特惠 NT$${cfg.bundle}/組</strong>`; }
+      else {
+        const cfg=BUNDLE[grp];
+        let bundleAmt=cfg.bundle;
+        const tierPromo=promos.find(pm=>pm.type==='tieredBundle'&&items.some(p=>promoMatchesProduct(pm,p)));
+        if(tierPromo){
+          const firstLine=String(tierPromo.staffPriceMap||'').replace(/\\n/g,'\n').split(/\n/)[0]||'';
+          const tm=firstLine.trim().match(/^(\d+)送(\d+)=(\d+)$/);
+          if(tm) bundleAmt=Number(tm[3]);
+        }
+        bannerTxt=`🏷️ <strong>買6送1特惠 NT$${bundleAmt}/組</strong>`;
+      }
       const bannerEl=document.createElement('div');bannerEl.className='promo-banner';bannerEl.innerHTML=bannerTxt;
       panel.appendChild(bannerEl);
       const g=document.createElement('div');g.className='product-grid';
@@ -1389,7 +1415,7 @@ function buildItems(memberPromoOverride){
       if(discount>0) discountLines.push({
         emoji:'🏷️',
         name:`${memberPromo.memberLabel||memberPromo.name} 折扣`,
-        sub:`${pct}折`,
+        sub:`${Math.round(pct*10)/10}折`,
         price:-discount,
         isDiscount:true
       });
