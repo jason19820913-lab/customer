@@ -1653,10 +1653,18 @@ function renderStats(){
 
   // ── 商品銷售明細表 ──
   // 蛋白代餐/Q飽：分7包一組(540/600)和7包以上(500/組)
+  // 2027-01-01 起新定價：蛋白代餐 600／每組550、Q飽 650；之前的訂單仍以舊價計算
+  const PRICE_SWITCH_DATE='2027-01-01';
   const GROUP_SETS={
     '蛋白代餐':{setSize:7, set1Price:540, set2Price:500},
     'Q飽纖燃飲':{setSize:7, set1Price:600, set2Price:600, unitPrice:100}
   };
+  const GROUP_SETS_NEW={
+    '蛋白代餐':{setSize:7, set1Price:600, set2Price:550},
+    'Q飽纖燃飲':{setSize:7, set1Price:650, set2Price:650, unitPrice:100}
+  };
+  const isNewPriceEntry=e=>entryDateKey(e)>=PRICE_SWITCH_DATE;
+  const gsOf=(cat,e)=>(isNewPriceEntry(e)?GROUP_SETS_NEW:GROUP_SETS)[cat];
 
   // 每筆訂單計算各 cat 的包數和銷售額
   const reportRows=[]; // 最終攤平的報表列
@@ -1682,6 +1690,7 @@ function renderStats(){
         set1Count:0, set1Qty:0,
         set2Count:0, set2Qty:0,
         voucherSet1Qty:0, voucherSet2Qty:0,
+        set1QtyNew:0, voucherSet1QtyNew:0, eraOld:false, eraNew:false,
         otherQty:0, otherRev:0,
         voucherOtherQty:0,
         flavors:{}, voucherFlavors:{}  // 口味統計
@@ -1719,9 +1728,12 @@ function renderStats(){
         .reduce((s,[,v])=>s+v,0);
       if(!orderGrpQty||!catMap[grpCat]) return;
       const sets=Math.floor(orderGrpQty/setSize);
+      const isNewP=isNewPriceEntry(e);
+      if(isNewP) catMap[grpCat].eraNew=true; else catMap[grpCat].eraOld=true;
       if(sets===1){
         catMap[grpCat].set1Count++; catMap[grpCat].set1Qty+=orderGrpQty; catMap[grpCat].otherQty-=orderGrpQty;
-        if(isVoucher){ catMap[grpCat].voucherSet1Qty+=orderGrpQty; catMap[grpCat].voucherOtherQty-=orderGrpQty; }
+        if(isNewP) catMap[grpCat].set1QtyNew+=orderGrpQty;
+        if(isVoucher){ catMap[grpCat].voucherSet1Qty+=orderGrpQty; catMap[grpCat].voucherOtherQty-=orderGrpQty; if(isNewP) catMap[grpCat].voucherSet1QtyNew+=orderGrpQty; }
       } else if(sets>1){
         catMap[grpCat].set2Count++; catMap[grpCat].set2Qty+=orderGrpQty; catMap[grpCat].otherQty-=orderGrpQty;
         if(isVoucher){ catMap[grpCat].voucherSet2Qty+=orderGrpQty; catMap[grpCat].voucherOtherQty-=orderGrpQty; }
@@ -1736,7 +1748,9 @@ function renderStats(){
       // 一般訂單（排除兌換券）
       const normalSet1Qty=r.set1Qty-r.voucherSet1Qty;
       const normalSet2Qty=r.set2Qty-r.voucherSet2Qty;
-      r.set1Rev=Math.round(normalSet1Qty/setSize)*set1Price;
+      const newSet1Price=GROUP_SETS_NEW[r.cat].set1Price;
+      const normalSet1QtyNew=r.set1QtyNew-r.voucherSet1QtyNew;
+      r.set1Rev=Math.round((normalSet1Qty-normalSet1QtyNew)/setSize)*set1Price+Math.round(normalSet1QtyNew/setSize)*newSet1Price;
       let rev2=0;
       if(normalSet2Qty>0){
         rev2=log.reduce((s,e)=>{
@@ -1746,7 +1760,7 @@ function renderStats(){
             .filter(([k])=>k===r.cat||k.startsWith(r.cat+'-'))
             .reduce((a,[,v])=>a+v,0);
           const sets=Math.floor(qty/setSize);
-          if(sets>1) return s+sets*set2Price; // Q飽 set2Price=600，蛋白代餐=500
+          if(sets>1) return s+sets*gsOf(r.cat,e).set2Price; // 依訂單日期取新/舊每組價
           return s;
         },0);
       }
@@ -1758,7 +1772,7 @@ function renderStats(){
       r.set2Rev=rev2;
       r.totalRev=r.set1Rev+r.set2Rev+r.otherRev;
       // 兌換券組合收入（顯示用，實際為0）
-      r.voucherSet1Rev=Math.round(r.voucherSet1Qty/setSize)*set1Price;
+      r.voucherSet1Rev=Math.round((r.voucherSet1Qty-r.voucherSet1QtyNew)/setSize)*set1Price+Math.round(r.voucherSet1QtyNew/setSize)*newSet1Price;
       r.voucherSet2Rev=log.reduce((s,e)=>{
         const isVoucher=(e.identity||'').includes('兌換券');
         if(!isVoucher) return s;
@@ -1766,7 +1780,7 @@ function renderStats(){
           .filter(([k])=>k===r.cat||k.startsWith(r.cat+'-'))
           .reduce((a,[,v])=>a+v,0);
         const sets=Math.floor(qty/setSize);
-        if(sets>1) return s+sets*set2Price;
+        if(sets>1) return s+sets*gsOf(r.cat,e).set2Price;
         return s;
       },0);
       r.totalRev=r.set1Rev+r.set2Rev+r.otherRev;
@@ -1791,7 +1805,9 @@ function renderStats(){
       reportBody.innerHTML=entries.map(r=>{
         let detailHtml='';
         if(GROUP_SETS[r.cat]){
-          const {setSize,set1Price,set2Price}=GROUP_SETS[r.cat];
+          const {setSize}=GROUP_SETS[r.cat];
+          const priceLbl=k=>{ const o=GROUP_SETS[r.cat][k], n=GROUP_SETS_NEW[r.cat][k]; return (r.eraOld&&r.eraNew&&o!==n)?(o+'／'+n):(r.eraNew?n:o); };
+          const set1Price=priceLbl('set1Price'), set2Price=priceLbl('set2Price');
           const parts=[];
           const normalSet1Qty=r.set1Qty-r.voucherSet1Qty;
           const normalSet2Qty=r.set2Qty-r.voucherSet2Qty;
