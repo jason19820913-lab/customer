@@ -1196,7 +1196,7 @@ function buildItems(memberPromoOverride){
   const discountLines=[];  // 折扣明細（fixedDiscount / percentDiscount）
   // 身份折扣：從 override 或全域 selectedMemberPromoIds 取得（支援多選）
   const activeMemberIds=memberPromoOverride!==undefined?(memberPromoOverride?new Set([memberPromoOverride]):new Set()):selectedMemberPromoIds;
-  const memberPromos=promos.filter(p=>activeMemberIds.has(p.id)&&(p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount'));
+  const memberPromos=promos.filter(p=>activeMemberIds.has(p.id)&&(p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount'||p.type==='noTier'));
 
   // ── 群組商品（protein / mct）：合計後套用買N送N ──
   ['protein','mct'].forEach(grp=>{
@@ -1257,6 +1257,8 @@ function buildItems(memberPromoOverride){
     // 找適用此群組的 buyNgetN 促銷
     const buyNPromo=(!hasStaffPriceForGrp)?promos.find(pm=>pm.type==='buyNgetN'
       && ps.some(p=>promoMatchesProduct(pm,p)) && pm.buyQty>0):null;
+    // 「取消多組優惠」身份（例：未看診）：每組都以第一組價格計算，不享第二組起的優惠
+    const noTierPromo=memberPromos.find(mp=>mp.type==='noTier'&&ps.some(p=>promoMatchesProduct(mp,p)));
     const tieredPromo=(!hasStaffPriceForGrp)?promos.find(pm=>pm.type==='tieredBundle'
       && ps.some(p=>promoMatchesProduct(pm,p))):null;
 
@@ -1283,7 +1285,9 @@ function buildItems(memberPromoOverride){
           subParts.push(`${rem}包散裝`);
         } else {
           let bundleTotal=0;
-          if(sets<=tiers.length){
+          if(noTierPromo){
+            bundleTotal=tiers[0].setPrice*sets;
+          } else if(sets<=tiers.length){
             bundleTotal=tiers[sets-1].setPrice;
           } else {
             const lastSets=tiers.length;
@@ -1834,7 +1838,7 @@ function verifyPin(){
 let activeMutexRole='staff';
 
 function renderMemberDiscountBtns(){
-  const promos=getPromos().filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount');
+  const promos=getPromos().filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount'||p.type==='noTier');
   const area=document.getElementById('memberDiscountArea');
   const btns=document.getElementById('memberDiscountBtns');
   if(!area||!btns) return;
@@ -1842,7 +1846,7 @@ function renderMemberDiscountBtns(){
     // 檢查 localStorage 裡所有促銷（包括未啟用）
     try{
       const allPromos=JSON.parse(localStorage.getItem('clinicPromos')||'[]');
-      const memberPromos=allPromos.filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount');
+      const memberPromos=allPromos.filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount'||p.type==='noTier');
       if(memberPromos.length>0){
         // 有設定但可能過期或未啟用
         area.style.display='block';
@@ -1871,19 +1875,19 @@ function renderMemberDiscountBtns(){
 }
 
 function toggleMemberLabel(label){
-  const promos=getPromos().filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount');
+  const promos=getPromos().filter(p=>p.type==='memberDiscount'||p.type==='staffPrice'||p.type==='flatBundle'||p.type==='nthDiscount'||p.type==='noTier');
   const labelPromos=promos.filter(p=>(p.memberLabel||p.name).trim()===label);
   const ids=labelPromos.map(p=>p.id);
   const allSelected=ids.every(id=>selectedMemberPromoIds.has(id));
   // 組合一口價（近效期類）可複選；顧客身份（VIP/員工/套組回診）彼此互斥
-  const isFlatLabel=labelPromos.length>0&&labelPromos.every(p=>p.type==='flatBundle'||p.type==='nthDiscount');
+  const isFlatLabel=labelPromos.length>0&&labelPromos.every(p=>p.type==='flatBundle'||p.type==='nthDiscount'||p.type==='noTier');
 
   if(isFlatLabel){
     // 只切換自己，不影響其他已選
     ids.forEach(id=>allSelected?selectedMemberPromoIds.delete(id):selectedMemberPromoIds.add(id));
   } else {
     // 清掉其他「顧客身份」的選擇（保留已選的一口價）
-    promos.filter(p=>p.type!=='flatBundle'&&p.type!=='nthDiscount').forEach(p=>selectedMemberPromoIds.delete(p.id));
+    promos.filter(p=>p.type!=='flatBundle'&&p.type!=='nthDiscount'&&p.type!=='noTier').forEach(p=>selectedMemberPromoIds.delete(p.id));
     if(!allSelected) ids.forEach(id=>selectedMemberPromoIds.add(id));
   }
 
